@@ -256,7 +256,7 @@ func respond(w http.ResponseWriter, status int, data any) {
 }
 func fail(w http.ResponseWriter, err error) {
 	var code Code
-	if !errors.As(err, &code) || errorText[code] == "" {
+	if !errors.As(err, &code) || !registered(code) {
 		code = Internal
 	}
 	if code == Unauthorized || code == Expired {
@@ -267,7 +267,7 @@ func fail(w http.ResponseWriter, err error) {
 	w.Header().Del("Location")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(int(code) / 1000)
-	_ = json.NewEncoder(w).Encode(envelope{code, errorText[code], nil})
+	_ = json.NewEncoder(w).Encode(envelope{code, codeText(code), nil})
 }
 
 func (c *Catalog) listHTTP(w http.ResponseWriter, r *http.Request, p Principal) error {

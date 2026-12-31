@@ -1,16 +1,17 @@
 package workflowpublication
 
 import (
-	"errors"
 	"time"
+
+	"github.com/dashu-ai-lab/dashu-resource/internal/platform/specconst"
 )
 
 var (
 	// ErrSubmissionConflict 表示同键改材料，或同一批准已经被其他键保留。
 	// 对外不能由这个错误披露其他键或对应操作 ID。
-	ErrSubmissionConflict = errors.New("workflow publication submission conflict")
+	ErrSubmissionConflict = specconst.New(specconst.ReplayClash)
 	// ErrSubmissionUnavailable 表示当前证据不完整，不能登记或消费批准。
-	ErrSubmissionUnavailable = errors.New("workflow publication submission unavailable")
+	ErrSubmissionUnavailable = specconst.New(specconst.DependencyDown)
 )
 
 // SubmissionKey 来自受信调用方与稳定下游键。绑定 ID 不进入键命名空间，

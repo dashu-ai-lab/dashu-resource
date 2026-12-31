@@ -1,4 +1,4 @@
-module dashu-resource
+module github.com/dashu-ai-lab/dashu-resource
 
 go 1.24.0
 

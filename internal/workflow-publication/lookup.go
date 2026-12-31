@@ -2,9 +2,10 @@
 package workflowpublication
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/dashu-ai-lab/dashu-resource/internal/platform/specconst"
 )
 
 // Decision 是待评审的内部判定，不承诺 HTTP 线规或生产授权模型。
@@ -30,9 +31,9 @@ const (
 
 var (
 	// ErrUnauthorized 优先返回，防止未授权调用方通过错误区分目标或原键是否存在。
-	ErrUnauthorized = errors.New("workflow publication lookup unauthorized")
+	ErrUnauthorized = specconst.New(specconst.Unauthorized)
 	// ErrTargetMismatch 表示无法确认原键与不可变目标材料绑定，不能转换成 ABSENT。
-	ErrTargetMismatch = errors.New("workflow publication lookup target not verified")
+	ErrTargetMismatch = specconst.New(specconst.Invalid)
 )
 
 // Evidence 只能由治理侧授权、目标及存储适配层构造，不能从请求反序列化。

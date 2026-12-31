@@ -17,41 +17,63 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/dashu-ai-lab/dashu-resource/internal/platform/specconst"
 )
 
-// Code is a registered platform error. Dependency adapters return a Code (or
-// wrap it) only when the cause is known. Unknown errors are never exposed.
+// Code 保持领域内已登记错误码的值类型，码表与可安全展示描述统一由 specconst 提供。
+// 依赖适配器只在故障原因已知时返回 Code（或包装它），未知错误一律不对外暴露。
 type Code int
 
-func (c Code) Error() string { return errorText[c] }
+// Error 只返回可安全展示描述，不拼接原因链或未知错误原文。
+func (c Code) Error() string { return codeText(c) }
 
 const (
-	InvalidFormat  Code = 400001
-	Missing        Code = 400002
-	Invalid        Code = 400003
-	Unauthorized   Code = 401001
-	Expired        Code = 401002
-	Forbidden      Code = 403001
-	NotFound       Code = 404001
-	VersionAbsent  Code = 404002
-	Conflict       Code = 409001
-	ReplayClash    Code = 409002
-	StaleETag      Code = 412001
-	Internal       Code = 500001
-	DatabaseDown   Code = 503001
-	PolicyDown     Code = 503002
-	DependencyDown Code = 503003
+	// 不合法Format，固定取值，口径以正式文档为准
+	InvalidFormat Code = Code(specconst.InvalidFormat)
+	// 缺失，固定取值，口径以正式文档为准
+	Missing Code = Code(specconst.Missing)
+	// 不合法，固定取值，口径以正式文档为准
+	Invalid Code = Code(specconst.Invalid)
+	// 该项登记值，固定取值，口径以正式文档为准
+	Unauthorized Code = Code(specconst.Unauthorized)
+	// 过期，固定取值，口径以正式文档为准
+	Expired Code = Code(specconst.Expired)
+	// 拒绝，固定取值，口径以正式文档为准
+	Forbidden Code = Code(specconst.Forbidden)
+	// 该项登记值，固定取值，口径以正式文档为准
+	NotFound Code = Code(specconst.NotFound)
+	// 版本Absent，固定取值，口径以正式文档为准
+	VersionAbsent Code = Code(specconst.VersionAbsent)
+	// 该项登记值，固定取值，口径以正式文档为准
+	Conflict Code = Code(specconst.Conflict)
+	// 重放Clash，固定取值，口径以正式文档为准
+	ReplayClash Code = Code(specconst.ReplayClash)
+	// 该项登记值，固定取值，口径以正式文档为准
+	StaleETag Code = Code(specconst.StaleETag)
+	// 内部，固定取值，口径以正式文档为准
+	Internal Code = Code(specconst.Internal)
+	// 数据库不可用，固定取值，口径以正式文档为准
+	DatabaseDown Code = Code(specconst.DatabaseDown)
+	// 策略不可用，固定取值，口径以正式文档为准
+	PolicyDown Code = Code(specconst.PolicyDown)
+	// 依赖不可用，固定取值，口径以正式文档为准
+	DependencyDown Code = Code(specconst.DependencyDown)
 )
 
-var errorText = map[Code]string{
-	InvalidFormat: "请求格式不合法", Missing: "缺少必填参数", Invalid: "请求参数不合法",
-	Unauthorized: "未提供有效凭据", Expired: "凭据已过期", Forbidden: "当前主体无操作权限",
-	NotFound: "对象不存在或不可见", VersionAbsent: "资源版本不存在", Conflict: "当前业务状态不允许该操作",
-	ReplayClash: "同一幂等键对应不同请求内容", StaleETag: "If-Match 不满足当前强 ETag",
-	Internal: "服务内部错误", DatabaseDown: "数据库不可用", PolicyDown: "授权服务不可用", DependencyDown: "必需依赖不可用",
-}
+// 带码错误设施是本仓唯一码表入口，领域层不再维护第二份描述映射。
+// 传输层只做取码与描述映射，不从文案猜码、不改码、不泄露原因链原文。
+// 同步错误满足 floor(code/1000)==HTTP，401 与 405 例外由宿主统一处理。
+// 未知编号与裸错误一律收敛为服务内部错误，避免把下层细节写成业务结论。
+// 层间包装沿用原码，便于原键查证、重启恢复与失败关闭分级。
+// codeText 取唯一码表的可安全展示描述，未知编号收敛为服务内部错误。
+func codeText(code Code) string { return specconst.MessageOf(specconst.New(specconst.Code(code))) }
 
-// Audience is supplied to the authenticator by the route, not by a request header.
+// 登记范围与码表双重校验，缺描述或自造编号都不写成正式错误。
+// registered 判定编号是否已登记，避免响应层从文案猜码或自造编号。
+func registered(code Code) bool { return specconst.Registered(specconst.Code(code)) }
+
+// Audience 由路由交给认证器，不接受请求头自报。
 const (
 	Management = "resource-catalog-management"
 	Runtime    = "resource-catalog-runtime"
@@ -165,7 +187,7 @@ type receipt struct {
 
 func New(security Security, sources Sources, bindings RuntimeBindings) (*Catalog, error) {
 	if security == nil || sources == nil || bindings == nil {
-		return nil, errors.New("catalog requires security, sources and runtime bindings adapters")
+		return nil, specconst.New(specconst.DependencyDown)
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -600,7 +622,7 @@ func fingerprint(v any) string {
 func versionETag(v Version) string { v.ETag = ""; return `"` + fingerprint(v) + `"` }
 func adapterCode(err error, fallback Code) Code {
 	var code Code
-	if errors.As(err, &code) && errorText[code] != "" {
+	if errors.As(err, &code) && registered(code) {
 		return code
 	}
 	return fallback

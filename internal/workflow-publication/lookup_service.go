@@ -5,13 +5,15 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+
+	"github.com/dashu-ai-lab/dashu-resource/internal/platform/specconst"
 )
 
 var (
 	// ErrLookupInput 表示命令材料不完整，不代表任何操作存在或不存在。
-	ErrLookupInput = errors.New("workflow publication lookup input invalid")
+	ErrLookupInput = specconst.New(specconst.InvalidFormat)
 	// ErrLookupUnavailable 不向上游暴露授权或持久化适配器的内部错误。
-	ErrLookupUnavailable = errors.New("workflow publication lookup dependency unavailable")
+	ErrLookupUnavailable = specconst.New(specconst.DependencyDown)
 )
 
 // LookupActor 是身份适配层从受信上下文提取的稳定标识，不含令牌，也不能从正文构造。
