@@ -1,0 +1,984 @@
+# 目标评审契约，未接线；既有基础 OpenAPI 保持不变。
+openapi: 3.1.0
+info:
+  title: 大树资源管理·工作流发布权威查证
+  version: 1.0.0-review
+  description: 发布模块私有目标契约，不改变既有发布流程或对外路由。仅 Definition 专用受众与 mTLS 工作负载可读；响应为权威事实，不签发发布许可。 发布写入口唯一为 /internal/v1/delivery-bindings/{binding_id}/operations（openapi.delivery-v1-review.yaml）；目标解析、原键查证、生效终态及生命周期查证均为只读。
+security:
+- ServiceBearer: []
+  WorkloadMTLS: []
+paths:
+  /internal/v1/workflow-publication-checks:
+    post:
+      operationId: checkWorkflowPublicationAuthority
+      description: >-
+        只读，不使用 Idempotency-Key。ADMISSION_OUTCOME 只返回可验证终态，未终结不得作为关闭证据。
+        LIFECYCLE 依可信租户范围核对所有适用环境、在途操作与完整历史。
+        已持久受理的操作在返回写入 202 或查证 ACCEPTED 前必须已纳入 LIFECYCLE 权威读回；
+        从持久受理到权威终态前，完整读回应返回 publication_pending=true，包括尚未取得生效 OPEN 的时段。
+        环境缺失或证据未知时失败关闭，不以 null 或 false 掩盖。
+      parameters:
+      - name: X-Request-ID
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: tracestate
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowPublicationCheck'
+      responses:
+        '200':
+          description: 返回与请求分支匹配的完整且当前的权威事实
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 128
+              required: true
+            Cache-Control:
+              schema:
+                const: no-store
+              required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - code
+                - message
+                - data
+                properties:
+                  code:
+                    type: integer
+                    const: 0
+                  message:
+                    type: string
+                    const: success
+                  data:
+                    $ref: '#/components/schemas/WorkflowPublicationCheckResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /internal/v1/workflow-publication-targets/resolve:
+    post:
+      operationId: resolveWorkflowPublicationTarget
+      description: 仅 Definition 专用服务和真实原员工委托。读权威计划、环境与绑定，产出匹配精确工作流版本及双摘要的写入材料；不消费批准、不写绑定。后台调用使用当前委托。
+      parameters:
+      - name: X-Request-ID
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: tracestate
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - name: X-Governance-Delegation
+        in: header
+        schema:
+          type: string
+          minLength: 1
+        required: true
+        description: 代理人必须提交可核验具名员工委托；不能用请求体声明身份。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowPublicationTarget'
+      responses:
+        '200':
+          description: 返回与请求分支匹配的完整且当前的权威事实
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 128
+              required: true
+            Cache-Control:
+              schema:
+                const: no-store
+              required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - code
+                - message
+                - data
+                properties:
+                  code:
+                    type: integer
+                    const: 0
+                  message:
+                    const: success
+                  data:
+                    $ref: '#/components/schemas/WorkflowPublicationResolved'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/WorkflowPublicationConflict'
+  /internal/v1/workflow-publication-operations/lookup:
+    post:
+      operationId: lookupWorkflowPublicationOperation
+      description: >-
+        仅 Definition 专用服务和当前有效的原员工委托。以原目标元组、固化的环境、绑定及完整 publication 读取写入口同一键域、受理及批准消费账本，不以当前目标映射替代原材料。
+        身份和授权范围取可信上下文，请求内批准号仅用于比对原写入，不作为授权依据。已授权范围内同键异材料返回 409002；跨作用域不披露键事实。
+        ACCEPTED 表示批准消费及持久受理均已确认（包括已受理后执行失败），不表示环境生效；PENDING 表示已确认关联原操作、尚未确认持久受理且无永久拒绝，回原 ID，只允许继续查证。
+        NOT_ACCEPTED 只用于排除持久受理且有永久拒绝证据。ABSENT 只用于原键仍在可重放期且权威窗口完整、无原键记录和批准消费事实或在途消费；不清楚、过期或记录不可见不得推断 ABSENT。
+        UNKNOWN、PENDING、404、403、503 均不得重交。已知原操作 ID 也走同一入口，结果 ID 必须与持久化的原 ID 相符；冲突或返回 ABSENT 均保持待核对，不重交、不覆盖。
+      parameters:
+      - name: X-Request-ID
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: traceparent
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      - name: tracestate
+        in: header
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - name: X-Governance-Delegation
+        in: header
+        schema:
+          type: string
+          minLength: 1
+        required: true
+        description: 代理人必须提交可核验具名员工委托；不能用请求体声明身份。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowPublicationLookup'
+      responses:
+        '200':
+          description: 返回与请求分支匹配的完整且当前的权威事实
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 128
+              required: true
+            Cache-Control:
+              schema:
+                const: no-store
+              required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - code
+                - message
+                - data
+                properties:
+                  code:
+                    type: integer
+                    const: 0
+                  message:
+                    const: success
+                  data:
+                    $ref: '#/components/schemas/WorkflowPublicationLookupResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/BearerUnauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/WorkflowPublicationConflict'
+components:
+  securitySchemes:
+    ServiceBearer:
+      type: http
+      scheme: bearer
+      description: 与唯一发布写入口的 workflowDefinitionDelivery 对应的 Definition 发布宿主专用受众；各只读动作仍单独验权。
+    WorkloadMTLS:
+      type: mutualTLS
+      description: 与 workflowDefinitionMTLS 使用同一已登记的 Definition 工作负载，并绑定服务凭据。
+  responses:
+    Error:
+      description: 400003 非法报文；403001 无专用读权限；404001 不披露对象或证据，不能据此判定未生效；503002/503003 权威不可用、证据未终结、不完整或超时，Definition
+        不得释放门禁。
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          required: true
+        Cache-Control:
+          schema:
+            const: no-store
+          required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - code
+            - message
+            - data
+            properties:
+              code:
+                type: integer
+              message:
+                type: string
+              data:
+                type: 'null'
+    BearerUnauthorized:
+      description: 401001：Bearer 缺失、无效或已过期；凭据有效但动作无权返回 403001。
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          required: true
+        Cache-Control:
+          schema:
+            const: no-store
+          required: true
+        WWW-Authenticate:
+          required: true
+          schema:
+            type: string
+            enum:
+            - Bearer
+            - Bearer error="invalid_token"
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - code
+            - message
+            - data
+            properties:
+              code:
+                type: integer
+                const: 401001
+              message:
+                type: string
+              data:
+                type: 'null'
+    WorkflowPublicationConflict:
+      description: 409001 绑定、审批材料或当前状态不匹配；409002 已有下游键但原材料不同。不得重新解析成另一对象后重交。
+      headers:
+        X-Request-ID:
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          required: true
+        Cache-Control:
+          schema:
+            const: no-store
+          required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - code
+            - message
+            - data
+            properties:
+              code:
+                type: integer
+                enum:
+                - 409001
+                - 409002
+              message:
+                type: string
+              data:
+                type: 'null'
+  schemas:
+    UUID:
+      type: string
+      format: uuid
+    WorkflowReleaseTargetRef:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: '^[A-Za-z0-9_.:-]+$'
+    Ref:
+      type: string
+      minLength: 1
+      maxLength: 256
+    Digest:
+      type: string
+      pattern: ^sha256:[a-f0-9]{64}$
+    WorkflowPublicationCheck:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - kind
+        - workflow_id
+        - admission_id
+        - evidence_ref
+        properties:
+          kind:
+            type: string
+            const: ADMISSION_OUTCOME
+          workflow_id:
+            $ref: '#/components/schemas/UUID'
+          admission_id:
+            $ref: '#/components/schemas/UUID'
+          evidence_ref:
+            $ref: '#/components/schemas/Ref'
+      - type: object
+        additionalProperties: false
+        required:
+        - kind
+        - workflow_id
+        properties:
+          kind:
+            type: string
+            const: LIFECYCLE
+          workflow_id:
+            $ref: '#/components/schemas/UUID'
+    WorkflowPublicationCheckResult:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - kind
+        - workflow_id
+        - admission_id
+        - evidence_ref
+        - environment_ref
+        - operation_ref
+        - binding_ref
+        - action
+        - version_id
+        - definition_digest
+        - manifest_digest
+        - outcome
+        properties:
+          kind:
+            type: string
+            const: ADMISSION_OUTCOME
+          workflow_id:
+            $ref: '#/components/schemas/UUID'
+          admission_id:
+            $ref: '#/components/schemas/UUID'
+          evidence_ref:
+            $ref: '#/components/schemas/Ref'
+          environment_ref:
+            $ref: '#/components/schemas/Ref'
+          operation_ref:
+            $ref: '#/components/schemas/Ref'
+          binding_ref:
+            $ref: '#/components/schemas/Ref'
+          action:
+            enum:
+            - ACTIVATE
+            - ROLLBACK
+          version_id:
+            $ref: '#/components/schemas/UUID'
+          definition_digest:
+            $ref: '#/components/schemas/Digest'
+          manifest_digest:
+            $ref: '#/components/schemas/Digest'
+          outcome:
+            enum:
+            - APPLIED
+            - PERMANENTLY_REJECTED
+      - type: object
+        additionalProperties: false
+        required:
+        - kind
+        - workflow_id
+        - active_release
+        - publication_pending
+        - ever_published
+        properties:
+          kind:
+            type: string
+            const: LIFECYCLE
+          workflow_id:
+            $ref: '#/components/schemas/UUID'
+          active_release:
+            type: boolean
+          publication_pending:
+            type: boolean
+          ever_published:
+            type: boolean
+        if:
+          properties:
+            active_release:
+              const: true
+        then:
+          properties:
+            ever_published:
+              const: true
+    WorkflowPublicationWriteInput:
+      type: object
+      properties:
+        approval_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_.:-]+$
+          example: ref_001
+        action:
+          type: string
+          const: PUBLISH
+        resource_version_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_.:-]+$
+          example: ref_001
+        binding_version_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_.:-]+$
+          example: ref_001
+        input_digest:
+          type: string
+          pattern: ^sha256:[a-f0-9]{64}$
+          example: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        expected_generation:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          example: 1
+      required:
+      - approval_id
+      - action
+      - resource_version_id
+      - binding_version_id
+      - input_digest
+      - expected_generation
+      additionalProperties: false
+      description: 发布宿主已核对的确切写入材料；由 Definition 固化后原样交给唯一发布写入口。
+    WorkflowPublicationTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - release_target_ref
+      - workflow_id
+      - version_id
+      - definition_digest
+      - manifest_digest
+      properties:
+        release_target_ref:
+          $ref: '#/components/schemas/WorkflowReleaseTargetRef'
+        workflow_id:
+          $ref: '#/components/schemas/UUID'
+        version_id:
+          $ref: '#/components/schemas/UUID'
+        definition_digest:
+          $ref: '#/components/schemas/Digest'
+        manifest_digest:
+          $ref: '#/components/schemas/Digest'
+    WorkflowPublicationResolved:
+      type: object
+      additionalProperties: false
+      required:
+      - release_target_ref
+      - workflow_id
+      - version_id
+      - definition_digest
+      - manifest_digest
+      - environment_ref
+      - binding_id
+      - publication
+      properties:
+        release_target_ref:
+          $ref: '#/components/schemas/WorkflowReleaseTargetRef'
+        workflow_id:
+          $ref: '#/components/schemas/UUID'
+        version_id:
+          $ref: '#/components/schemas/UUID'
+        definition_digest:
+          $ref: '#/components/schemas/Digest'
+        manifest_digest:
+          $ref: '#/components/schemas/Digest'
+        environment_ref:
+          $ref: '#/components/schemas/Ref'
+        binding_id:
+          $ref: '#/components/schemas/WorkflowPublicationBindingID'
+        publication:
+          $ref: '#/components/schemas/WorkflowPublicationWriteInput'
+    WorkflowPublicationBindingID:
+      type: string
+      minLength: 1
+      maxLength: 128
+      pattern: ^[A-Za-z0-9_.:-]+$
+      example: ref_001
+    WorkflowPublicationDownstreamKey:
+      type: string
+      minLength: 16
+      maxLength: 128
+      pattern: ^[A-Za-z0-9_-]+$
+      example: demo-command-000001
+    WorkflowPublicationLookup:
+      type: object
+      additionalProperties: false
+      required:
+      - release_target_ref
+      - workflow_id
+      - version_id
+      - definition_digest
+      - manifest_digest
+      - downstream_key
+      - environment_ref
+      - binding_id
+      - publication
+      properties:
+        release_target_ref:
+          $ref: '#/components/schemas/WorkflowReleaseTargetRef'
+        workflow_id:
+          $ref: '#/components/schemas/UUID'
+        version_id:
+          $ref: '#/components/schemas/UUID'
+        definition_digest:
+          $ref: '#/components/schemas/Digest'
+        manifest_digest:
+          $ref: '#/components/schemas/Digest'
+        downstream_key:
+          $ref: '#/components/schemas/WorkflowPublicationDownstreamKey'
+        environment_ref:
+          $ref: '#/components/schemas/Ref'
+        binding_id:
+          $ref: '#/components/schemas/WorkflowPublicationBindingID'
+        publication:
+          $ref: '#/components/schemas/WorkflowPublicationWriteInput'
+          description: 首次写入的完整固定材料；批准号仅用于账本比对，不产生审批或授权。
+    WorkflowPublicationLookupResult:
+      type: object
+      additionalProperties: false
+      required:
+      - downstream_key
+      - decision
+      - operation_id
+      properties:
+        downstream_key:
+          $ref: '#/components/schemas/WorkflowPublicationDownstreamKey'
+        decision:
+          type: string
+          enum:
+          - ACCEPTED
+          - PENDING
+          - NOT_ACCEPTED
+          - ABSENT
+          - UNKNOWN
+        operation_id:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_.:-]+$
+            example: ref_001
+          - type: 'null'
+      if:
+        properties:
+          decision:
+            enum: [ACCEPTED, PENDING]
+      then:
+        properties:
+          operation_id:
+            type: string
+            minLength: 1
+            maxLength: 128
+            pattern: ^[A-Za-z0-9_.:-]+$
+            example: ref_001
+      else:
+        properties:
+          operation_id:
+            type: 'null'
+
+x-w1-joint-review:
+  status: test-fixture-not-a-mcp-operation
+  sourceSection: 发布模块 API §J03
+  activePathUnchanged: true
+  normalizedLookupInput:
+    type: object
+    required:
+    - run_id
+    - node_execution_id
+    - execution_epoch
+    - invocation_id
+    - resource_version_ref
+    - action
+    - call_key
+    - request_digest
+    - profile_revision
+    properties:
+      run_id:
+        type: string
+        format: uuid
+      node_execution_id:
+        type: string
+        format: uuid
+      execution_epoch:
+        type: string
+        pattern: ^[1-9][0-9]{0,18}$
+        description: 正 int64；边界另验
+      invocation_id:
+        type: string
+        minLength: 1
+      resource_version_ref:
+        type: string
+        minLength: 1
+      action:
+        type: string
+        minLength: 1
+      call_key:
+        type: string
+        minLength: 1
+      request_digest:
+        type: string
+        pattern: ^sha256:[0-9a-f]{64}$
+      profile_revision:
+        type: string
+        minLength: 1
+    additionalProperties: false
+  normalizedLookupFact:
+    oneOf:
+    - type: object
+      required:
+      - run_id
+      - node_execution_id
+      - execution_epoch
+      - invocation_id
+      - resource_version_ref
+      - action
+      - call_key
+      - request_digest
+      - profile_revision
+      - checked_at
+      - state
+      - receipt_ref
+      - output_ref
+      - output_digest
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        node_execution_id:
+          type: string
+          format: uuid
+        execution_epoch:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          description: 正 int64；边界另验
+        invocation_id:
+          type: string
+          minLength: 1
+        resource_version_ref:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        call_key:
+          type: string
+          minLength: 1
+        request_digest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+        profile_revision:
+          type: string
+          minLength: 1
+        checked_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        state:
+          const: COMMITTED
+        receipt_ref:
+          type: string
+          minLength: 1
+        output_ref:
+          type: string
+          minLength: 1
+        output_digest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+      additionalProperties: false
+    - type: object
+      required:
+      - run_id
+      - node_execution_id
+      - execution_epoch
+      - invocation_id
+      - resource_version_ref
+      - action
+      - call_key
+      - request_digest
+      - profile_revision
+      - checked_at
+      - state
+      - receipt_ref
+      - failure_class
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        node_execution_id:
+          type: string
+          format: uuid
+        execution_epoch:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          description: 正 int64；边界另验
+        invocation_id:
+          type: string
+          minLength: 1
+        resource_version_ref:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        call_key:
+          type: string
+          minLength: 1
+        request_digest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+        profile_revision:
+          type: string
+          minLength: 1
+        checked_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        state:
+          const: REJECTED
+        receipt_ref:
+          type: string
+          minLength: 1
+        failure_class:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    - type: object
+      required:
+      - run_id
+      - node_execution_id
+      - execution_epoch
+      - invocation_id
+      - resource_version_ref
+      - action
+      - call_key
+      - request_digest
+      - profile_revision
+      - checked_at
+      - state
+      - receipt_ref
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        node_execution_id:
+          type: string
+          format: uuid
+        execution_epoch:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          description: 正 int64；边界另验
+        invocation_id:
+          type: string
+          minLength: 1
+        resource_version_ref:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        call_key:
+          type: string
+          minLength: 1
+        request_digest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+        profile_revision:
+          type: string
+          minLength: 1
+        checked_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        state:
+          const: NOT_EXECUTED
+        receipt_ref:
+          type: string
+          minLength: 1
+      additionalProperties: false
+    - type: object
+      required:
+      - run_id
+      - node_execution_id
+      - execution_epoch
+      - invocation_id
+      - resource_version_ref
+      - action
+      - call_key
+      - request_digest
+      - profile_revision
+      - checked_at
+      - state
+      - receipt_ref
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        node_execution_id:
+          type: string
+          format: uuid
+        execution_epoch:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          description: 正 int64；边界另验
+        invocation_id:
+          type: string
+          minLength: 1
+        resource_version_ref:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        call_key:
+          type: string
+          minLength: 1
+        request_digest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+        profile_revision:
+          type: string
+          minLength: 1
+        checked_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        state:
+          const: PENDING
+        receipt_ref:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+      additionalProperties: false
+    - type: object
+      required:
+      - run_id
+      - node_execution_id
+      - execution_epoch
+      - invocation_id
+      - resource_version_ref
+      - action
+      - call_key
+      - request_digest
+      - profile_revision
+      - checked_at
+      - state
+      - receipt_ref
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        node_execution_id:
+          type: string
+          format: uuid
+        execution_epoch:
+          type: string
+          pattern: ^[1-9][0-9]{0,18}$
+          description: 正 int64；边界另验
+        invocation_id:
+          type: string
+          minLength: 1
+        resource_version_ref:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        call_key:
+          type: string
+          minLength: 1
+        request_digest:
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
+        profile_revision:
+          type: string
+          minLength: 1
+        checked_at:
+          type: string
+          format: date-time
+          pattern: Z$
+        state:
+          const: UNKNOWN
+        receipt_ref:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+      additionalProperties: false
