@@ -538,7 +538,7 @@ func TestPanelResourceControlWire(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-run", "^TestResourceReadAgainstGovernanceFixture$", "./internal/infrastructure/integration/httpclient")
-	cmd.Dir = "../../../../access/dashu-control-plane"
+	cmd.Dir = "../../../../access/dashu-control-panel"
 	for _, key := range []string{"PATH", "HOME", "TMPDIR", "GOPATH", "GOCACHE", "GOMODCACHE"} {
 		if value, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+value)
