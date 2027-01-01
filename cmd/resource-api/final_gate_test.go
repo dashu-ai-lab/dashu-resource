@@ -19,6 +19,8 @@ const (
 	documentRoot = "../../../dashu-document"
 	// openspec根，固定取值，口径以正式文档为准
 	openspecRoot = "../../../openspec"
+	// 文档仓库中增补两项编码规范的授权提交，用于复核当次修改范围。
+	approvedDocumentCommit = "74fa3abada65a19dc7b0ba8692f55841994b08d1"
 )
 
 func readFinalDoc(t *testing.T, path string) string {
@@ -228,11 +230,17 @@ func TestFinalGateNoSilentRewrites(t *testing.T) {
 			if strings.TrimSpace(string(out)) != "" {
 				t.Fatalf("正式文档出现授权范围外改写: %s", out)
 			}
-			// 两行授权增补已随正式文档提交入库，改核 HEAD 提交内容而非工作区 diff。
-			diff, err := exec.Command("git", "-C", documentRoot, "show",
-				"--format=", "HEAD", "--", "02-约束规范").Output()
+			// 授权增补属于固定历史提交；后续提交不应改变这次授权核对的对象。
+			history, err := exec.Command("git", "-C", documentRoot, "merge-base", "--is-ancestor",
+				approvedDocumentCommit, "HEAD").CombinedOutput()
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("正式文档 HEAD 不包含授权提交 %s（需获取完整相关历史）: %v %s",
+					approvedDocumentCommit, err, history)
+			}
+			diff, err := exec.Command("git", "-C", documentRoot, "show", "--no-color", "--no-ext-diff",
+				"--format=", approvedDocumentCommit, "--", "02-约束规范").Output()
+			if err != nil {
+				t.Fatalf("读取授权提交 %s 的增补差异失败: %v", approvedDocumentCommit, err)
 			}
 			allowed := []string{"+| 常量、结构体及成员注释 |", "+| 本地代码包 import 路径 |"}
 			added := 0
